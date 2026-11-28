@@ -1,0 +1,6 @@
+PLAN.md
+dist/
+.test-dist/
+coverage/
+lcov.info
+node_modules/

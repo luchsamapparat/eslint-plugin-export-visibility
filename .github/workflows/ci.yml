@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test:coverage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: lcov.info
+      - run: npm run build
+
+  compatibility:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {
+              node: 20,
+              typescript: 5.0.4,
+              typescript_eslint: 8.0.0,
+              eslint: 9.0.0,
+            }
+          - {
+              node: 22,
+              typescript: 5.9.3,
+              typescript_eslint: 8.69.0,
+              eslint: 9.39.5,
+            }
+          - {
+              node: 24,
+              typescript: 5.9.3,
+              typescript_eslint: 8.69.0,
+              eslint: 9.39.5,
+            }
+          - {
+              node: 24,
+              typescript: 5.9.2,
+              typescript_eslint: 8.68.0,
+              eslint: 9.39.0,
+            }
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save typescript@${{ matrix.typescript }} typescript-eslint@${{ matrix.typescript_eslint }} @typescript-eslint/utils@${{ matrix.typescript_eslint }} eslint@${{ matrix.eslint }}
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build

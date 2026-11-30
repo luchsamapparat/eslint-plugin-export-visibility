@@ -400,12 +400,54 @@ An export directly under the source root is visible throughout that root when th
 
 The nearest ancestor directory with that exact name becomes the source root. Visibility paths and inferred visibility boundary `ancestorDirectory` paths are relative to it.
 
+### Named importer audiences
+
+Use `audiences` when selected importing files need access across otherwise unrelated directories. Unlike inferred boundaries, audiences select consumers by their file paths, not surrounding directory.
+
+For example:
+
+```js
+"export-visibility/enforce": ["error", {
+  audiences: {
+    featureEntries: {
+      files: ["feature/**/*Feature.ts"],
+    },
+    views: {
+      files: [
+        "feature/reporting/ui/report-view.ts",
+        "feature/search/ui/search-view.ts",
+      ],
+    },
+  },
+}]
+```
+
+This rule defines all `*Feature.ts` files in `feature/` as a `#featureEntries` audience. It also defines two explicit file paths as a separate `#views` audience.
+
+```ts
+// src/feature/reporting/infrastructure/report-repository.ts
+/** @defaultVisibility #featureEntries */
+export function createReportRepository() {
+  return { reports: [] };
+}
+
+// src/feature/reporting/controller/report-model.ts
+/** @visibility #views */
+export interface ReportModel {
+  id: string;
+}
+```
+
+`createReportRepository` can be imported by all feature entry files, while the `ReportModel` is visible for the configured view files.
+
+The implicit directory boundary still applies by default, including to named audiences.
+
 ### Choosing a visibility
 
 1. Keep the implicit directory default for local implementation details.
 2. Use a source-relative path for a specific audience.
 3. Repeat `@visibility` for several independent audiences.
-4. Use a configured `#name` when a reusable directory convention identifies the audience.
+4. Use a configured `#name` for an inferred directory boundary or a reusable set of importing files.
 5. Use `*` only for genuinely source-wide APIs.
 
 | Value                                           | Allowed importer locations                                                         |
@@ -561,38 +603,47 @@ Only JSDoc tags are recognized. Each tag takes one value:
 | `@visibility <value>`        | On an exported declaration or export statement. Repeat to allow several audiences (union). An export-statement annotation takes precedence over an annotation on its local declaration. |
 | `@defaultVisibility <value>` | In a leading JSDoc block before the first statement, including imports. At most one per file; applies to exports without `@visibility`.                                                 |
 
-| Value               | Allowed importer locations                                                                                         |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `path/to/directory` | That existing directory and its descendants, relative to the nearest configured source root.                       |
-| `*`                 | Every file under the same source root.                                                                             |
-| `#name`             | The nearest qualifying directory inferred from the exporter using `inferredBoundaries[name]`, and its descendants. |
+| Value               | Allowed importer locations                                                                                                                                             |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path/to/directory` | That existing directory and its descendants, relative to the nearest configured source root.                                                                           |
+| `*`                 | Every file under the same source root.                                                                                                                                 |
+| `#name`             | A named importer audience from `audiences[name]`, or the nearest qualifying directory inferred from the exporter using `inferredBoundaries[name]` and its descendants. |
 
-Paths are case-sensitive and relative to the source root. Use `/` for consistency; backslashes are also accepted and normalized. Absolute paths and `.` or `..` segments are invalid. Unknown inferred names or failed inference produce errors.
+Directory paths are case-sensitive and relative to the source root. Use `/` for consistency; backslashes are also accepted and normalized for directory values. Absolute paths and `.` or `..` segments are invalid. Unknown names or failed inference produce errors.
 
 ### Rule options
 
 Configure the rule as `"export-visibility/enforce": ["error", { /* options */ }]`. The options object and all fields are optional.
 
-| Option                      | Type                                      | Default | Meaning                                                                                                                                                                                                            |
-| --------------------------- | ----------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sourceRootDirectory`       | `string`                                  | `"src"` | Nearest ancestor directory with this exact basename defines the source root. Rejects empty or whitespace-only names, `.`, `..`, and path separators.                                                               |
-| `implicitDirectoryBoundary` | `boolean`                                 | `true`  | Add the exporting directory and descendants to the selected audience. With `false`, annotations replace this implicit visibility boundary; exports without annotations or a file default remain directory-private. |
-| `inferredBoundaries`        | Object mapping names to definitions below | `{}`    | Define names usable as `#name`; no built-in names.                                                                                                                                                                 |
+| Option                      | Type                                                            | Default | Meaning                                                                                                                                                                                                            |
+| --------------------------- | --------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sourceRootDirectory`       | `string`                                                        | `"src"` | Nearest ancestor directory with this exact basename defines the source root. Rejects empty or whitespace-only names, `.`, `..`, and path separators.                                                               |
+| `implicitDirectoryBoundary` | `boolean`                                                       | `true`  | Add the exporting directory and descendants to the selected audience. With `false`, annotations replace this implicit visibility boundary; exports without annotations or a file default remain directory-private. |
+| `inferredBoundaries`        | Object mapping names to definitions below                       | `{}`    | Define names usable as `#name`; no built-in names.                                                                                                                                                                 |
+| `audiences`                 | Object mapping audience names to `{ files: readonly string[] }` | `{}`    | Define file audiences usable as `#name`. Patterns select importing files relative to the shared source root.                                                                                                       |
 
 ### Inferred visibility boundaries
 
 Each entry in `inferredBoundaries` defines one independently named boundary.
 
-| Option                   | Default             | Meaning                                                                                                                                                                          |
-| ------------------------ | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `directoryPattern`       | Unused              | Match the candidate directory's own basename, such as `*Feature`. Supports `*`; other characters must be ASCII letters, digits, `.`, `_`, or `-`.                                |
-| `markerFiles`            | `[]`                | Identify the directory through direct child files. Names may contain `*`, such as `*UseCase.ts`.                                                                                 |
-| `markerChildDirectories` | `[]`                | Identify the directory through direct child directories with exact names. No wildcard matching.                                                                                  |
-| `ancestorDirectory`      | No additional scope | Optional existing path relative to the source root, such as `useCases` or `feature/reporting`. Candidates must be inside that directory; the scope directory itself may qualify. |
-| `excludedDirectories`    | `[]`                | Exact directory basenames that cannot qualify as boundaries. These are not subtree exclusions or importer restrictions.                                                          |
+| Option                   | Default             | Meaning                                                                                                                                                                         |
+| ------------------------ | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `directoryPattern`       | Unused              | Glob matching the candidate directory basename (`*`), such as `*Feature`.                                                                                                       |
+| `markerFiles`            | `[]`                | Globs matching direct child file basenames (`*`), such as `*Feature.ts`.                                                                                                        |
+| `markerChildDirectories` | `[]`                | Identify the directory through direct child directories with exact names. No wildcard matching.                                                                                 |
+| `ancestorDirectory`      | No additional scope | Optional existing path relative to the source root, such as `feature` or `feature/reporting`. Candidates must be inside that directory; the scope directory itself may qualify. |
+| `excludedDirectories`    | `[]`                | Exact directory basenames that cannot qualify as boundaries. These are not subtree exclusions or importer restrictions.                                                         |
 
-Names and marker matching are case-sensitive. Marker entries and exclusions are basenames, not paths – they cannot contain `/` or `\`, or equal `.` or `..`.
+Matching is case-sensitive. Marker entries and exclusions refer to basenames.
 
 An excluded directory can still inherit an enclosing boundary, and its files may still import that boundary's exports. Use [ESLint overrides](#scope-and-limitations) when you want to disable linting for files instead.
 
 Identification methods are OR alternatives. Within `markerFiles` or `markerChildDirectories`, top-level entries are OR alternatives and nested arrays are AND groups: `["a", ["b", "c"]]` means `a` or both `b` and `c`.
+
+### Audiences
+
+Each entry in `audiences` defines one named importer audience.
+
+| Option  | Default  | Meaning                                                                                                                         |
+| ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `files` | Required | File globs (`*` and `**`) matched against importing paths relative to the source root. A file is allowed when any glob matches. |

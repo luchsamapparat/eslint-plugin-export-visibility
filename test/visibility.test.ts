@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { format } from "node:util";
 import { enumerateExportSurfaces } from "../src/exportSurface.js";
+import { compileAudiences } from "../src/audience.js";
 import {
   effectiveVisibility,
   isVisibleTo,
@@ -19,6 +20,172 @@ const source = (fileName: string, text: string) =>
     true,
     ts.ScriptKind.TS,
   );
+
+void describe("named file audience visibility", () => {
+  const audiences = compileAudiences({
+    routes: { files: ["routes.ts", "useCases/**/controller/routes.ts"] },
+    serverEntry: { files: ["entry.server.tsx"] },
+  });
+  function visibility(text: string, implicit: boolean) {
+    const file = source(path.join(root, "feature/example.ts"), text);
+    return effectiveVisibility(
+      enumerateExportSurfaces(file)[0]!,
+      file,
+      root,
+      undefined,
+      {},
+      implicit,
+      audiences,
+    );
+  }
+  for (const implicit of [true, false]) {
+    void it(`unions file audiences with the directory when implicit=${implicit}`, () => {
+      const result = visibility(
+        "/** @visibility #routes */ export const routes = [];",
+        implicit,
+      );
+      assert.deepStrictEqual(result.errors, []);
+      for (const importer of [
+        "routes.ts",
+        "useCases/claims/controller/routes.ts",
+        "useCases/a/b/controller/routes.ts",
+      ]) {
+        assert.ok(isVisibleTo(result, path.join(root, importer)), importer);
+      }
+      assert.strictEqual(
+        isVisibleTo(result, path.join(root, "feature/ordinary.ts")),
+        implicit,
+      );
+      assert.strictEqual(
+        isVisibleTo(result, path.join(root, "feature/nested/ordinary.ts")),
+        implicit,
+      );
+      assert.ok(!isVisibleTo(result, path.join(root, "outside/ordinary.ts")));
+      const unannotated = visibility("export const routes = [];", implicit);
+      assert.ok(
+        isVisibleTo(unannotated, path.join(root, "feature/ordinary.ts")),
+      );
+      assert.ok(!isVisibleTo(unannotated, path.join(root, "routes.ts")));
+      const description = describeVisibility(result, root);
+      assert.ok(
+        description.includes(
+          "#routes [routes.ts, useCases/**/controller/routes.ts]",
+        ),
+      );
+      assert.strictEqual(
+        description.includes("implicit directory boundary"),
+        implicit,
+      );
+    });
+  }
+  void it("keeps precedence, deduplicates file grants, and unions literal and inferred grants", () => {
+    const file = source(
+      path.join(root, "feature/example.ts"),
+      `/** @defaultVisibility #routes */
+      /** @visibility #serverEntry
+       * @visibility #serverEntry
+       * @visibility #feature
+       * @visibility application */
+      export const value = 1;`,
+    );
+    const result = effectiveVisibility(
+      enumerateExportSurfaces(file)[0]!,
+      file,
+      root,
+      undefined,
+      { feature: { directoryPattern: "feature" } },
+      false,
+      audiences,
+    );
+    assert.deepStrictEqual(result.errors, []);
+    assert.strictEqual(result.fileGrants.length, 1);
+    for (const file of [
+      "entry.server.tsx",
+      "feature/local.ts",
+      "application/x.ts",
+    ])
+      assert.ok(isVisibleTo(result, path.join(root, file)));
+    assert.ok(!isVisibleTo(result, path.join(root, "routes.ts")));
+    assert.ok(!isVisibleTo(result, path.join(root, "entry.server.tsx.child")));
+    const defaults = visibility(
+      "/** @defaultVisibility #routes */ export const value = 1;",
+      false,
+    );
+    assert.ok(isVisibleTo(defaults, path.join(root, "routes.ts")));
+  });
+  void it("does not hide errors behind matching grants", () => {
+    for (const value of [
+      "#missing",
+      "#constructor",
+      "#toString",
+      "../invalid",
+    ]) {
+      const result = visibility(
+        `/** @visibility #routes\n * @visibility ${value} */ export const value = 1;`,
+        true,
+      );
+      assert.strictEqual(result.errors.length, 1);
+      assert.ok(!isVisibleTo(result, path.join(root, "routes.ts")));
+      assert.ok(!isVisibleTo(result, path.join(root, "feature/local.ts")));
+    }
+  });
+  void it("resolves configured prototype names in both namespaces", () => {
+    for (const name of ["constructor", "toString"]) {
+      const file = source(
+        path.join(root, "feature/example.ts"),
+        `/** @visibility #${name} */ export const value = 1;`,
+      );
+      const surface = enumerateExportSurfaces(file)[0]!;
+      const named = effectiveVisibility(
+        surface,
+        file,
+        root,
+        undefined,
+        {},
+        false,
+        compileAudiences({ [name]: { files: ["routes.ts"] } }),
+      );
+      assert.deepStrictEqual(named.errors, []);
+      assert.ok(isVisibleTo(named, path.join(root, "routes.ts")));
+      const inferred = effectiveVisibility(
+        surface,
+        file,
+        root,
+        undefined,
+        { [name]: { directoryPattern: "feature" } },
+        false,
+      );
+      assert.deepStrictEqual(inferred.errors, []);
+      assert.ok(isVisibleTo(inferred, path.join(root, "feature/local.ts")));
+    }
+  });
+  void it("reuses the compiled matchers across repeated imports and many export surfaces", () => {
+    const file = source(
+      path.join(root, "feature/example.ts"),
+      "/** @defaultVisibility #routes */\nexport const a=1, b=2; export const c=3;",
+    );
+    const compiled = audiences.get("routes")!;
+    for (let request = 0; request < 20; request++) {
+      for (const surface of enumerateExportSurfaces(file)) {
+        const result = effectiveVisibility(
+          surface,
+          file,
+          root,
+          undefined,
+          {},
+          false,
+          audiences,
+        );
+        assert.strictEqual(result.fileGrants[0]!.audience, compiled);
+        assert.strictEqual(
+          result.fileGrants[0]!.audience.patterns,
+          compiled.patterns,
+        );
+        assert.ok(isVisibleTo(result, path.join(root, "routes.ts")));
+      }
+    }
+  });
+});
 
 void describe("effective visibility", () => {
   void it("limits a literal useCases audience to that directory and descendants", () => {
@@ -129,7 +296,7 @@ void describe("effective visibility", () => {
       true,
     );
   });
-  void it("supports global and inferred use-case visibility", () => {
+  void it("supports source-wide visibility and configured inferred boundaries", () => {
     const globalFile = source(
       path.join(root, "feature/example.ts"),
       "/** @visibility * */ export const value = 1;",
@@ -205,7 +372,7 @@ void describe("effective visibility", () => {
         enumerateExportSurfaces(file)[0]!,
         file,
         root,
-      ).errors[0]?.includes("Unknown inferred boundary '#missing'"),
+      ).errors[0]?.includes("Unknown visibility reference '#missing'"),
     );
   });
   void it("treats useCase as an ordinary directory independently of #useCase", () => {
@@ -240,7 +407,7 @@ void describe("effective visibility", () => {
         enumerateExportSurfaces(file)[0]!,
         file,
         root,
-      ).errors[0]?.includes("Unknown inferred boundary '#useCase'"),
+      ).errors[0]?.includes("Unknown visibility reference '#useCase'"),
     );
   });
 

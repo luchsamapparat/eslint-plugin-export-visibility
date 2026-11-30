@@ -166,7 +166,7 @@ void describe("export-visibility/enforce", () => {
     );
     assert.ok(
       result!.messages[0]!.message.includes(
-        "Unknown inferred boundary '#claim'",
+        "Unknown visibility reference '#claim'",
       ),
     );
   });
@@ -408,13 +408,13 @@ void describe("export-visibility/enforce", () => {
     assert.strictEqual(result!.messages.length, 1);
     assert.ok(
       result!.messages[0]!.message.includes(
-        "Unknown inferred boundary '#missing'",
+        "Unknown visibility reference '#missing'",
       ),
     );
     const [own] = await eslint().lintFiles(["src/feature/nested/invalid.ts"]);
     assert.ok(
       own!.messages[0]!.message.includes(
-        "Unknown inferred boundary '#missing'",
+        "Unknown visibility reference '#missing'",
       ),
     );
   });

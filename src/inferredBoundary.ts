@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type ts from "typescript";
 import { isInside, normalizePath } from "./paths.js";
+import { compilePattern } from "./pattern.js";
 
 export type MarkerGroup = string | readonly string[];
 
@@ -182,12 +183,5 @@ function isBasenamePattern(value: string): boolean {
 }
 
 function matchesPattern(pattern: string, value: string): boolean {
-  const expression = new RegExp(
-    `^${pattern.split("*").map(escapeRegExp).join(".*")}$`,
-  );
-  return expression.test(value);
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  return compilePattern(pattern, "basename").test(value);
 }

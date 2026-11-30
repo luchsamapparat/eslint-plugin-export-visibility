@@ -8,7 +8,8 @@ import { inferBoundaryRoot } from "../src/inferredBoundary.js";
 
 const root = path.resolve("test/fixtures/project/src");
 
-void describe("use-case inference", () => {
+void describe("configured boundary inference", () => {
+  // Use-case names are fixture configuration, not built-in library conventions.
   const config = {
     ancestorDirectory: "useCases",
     excludedDirectories: [
@@ -21,21 +22,21 @@ void describe("use-case inference", () => {
     markerFiles: ["*UseCase.ts", "*UseCase.tsx", "*kontext.ts", "*kontext.tsx"],
     markerChildDirectories: ["controller", "infrastructure", "ui"],
   };
-  void it("finds the nearest use-case candidate while excluding role directories", () => {
+  void it("finds the nearest qualifying boundary while excluding configured directories", () => {
     const file = path.join(root, "useCases/claims/controller/model.ts");
     assert.strictEqual(
       inferBoundaryRoot(file, root, "useCase", config),
       path.join(root, "useCases/claims"),
     );
   });
-  void it("selects a nested marked use case", () => {
+  void it("selects a nested marked boundary", () => {
     const file = path.join(root, "useCases/claims/nested/controller/file.ts");
     assert.strictEqual(
       inferBoundaryRoot(file, root, "useCase", config),
       path.join(root, "useCases/claims/nested"),
     );
   });
-  void it("returns undefined outside useCases", () =>
+  void it("returns undefined outside the configured ancestor directory", () =>
     assert.strictEqual(
       inferBoundaryRoot(
         path.join(root, "feature/x.ts"),
@@ -48,6 +49,38 @@ void describe("use-case inference", () => {
 });
 
 void describe("configurable inferred boundaries", () => {
+  void it("preserves literal punctuation and repeated stars in marker basenames", () => {
+    const temporary = fs.mkdtempSync(
+      path.join(os.tmpdir(), "inferred-pattern-"),
+    );
+    try {
+      const directory = path.join(temporary, "feature");
+      fs.mkdirSync(directory);
+      fs.writeFileSync(path.join(directory, "Claim+(UseCase)[1].ts"), "");
+      for (const marker of ["Claim+(UseCase)[1].ts", "C**+(UseCase)[1].ts"]) {
+        assert.strictEqual(
+          inferBoundaryRoot(
+            path.join(directory, "file.ts"),
+            temporary,
+            "feature",
+            { markerFiles: [marker] },
+          ),
+          directory,
+        );
+      }
+      assert.strictEqual(
+        inferBoundaryRoot(
+          path.join(directory, "file.ts"),
+          temporary,
+          "feature",
+          { markerFiles: ["Claim?(UseCase)[1].ts"] },
+        ),
+        undefined,
+      );
+    } finally {
+      fs.rmSync(temporary, { recursive: true, force: true });
+    }
+  });
   for (const [caseIndex, [config, matches]] of (
     [
       [{ markerChildDirectories: ["ui"] }, true],

@@ -1,6 +1,11 @@
 import path from "node:path";
 import ts from "typescript";
 import { fileDefaultValues } from "./annotations.js";
+import {
+  matchesAudience,
+  type CompiledAudience,
+  type CompiledAudiences,
+} from "./audience.js";
 import type { ExportSurface } from "./exportSurface.js";
 import { surfaceVisibilityValues } from "./exportSurface.js";
 import {
@@ -16,6 +21,10 @@ export interface EffectiveVisibility {
   readonly values: readonly string[];
   readonly origin: VisibilityOrigin;
   readonly boundaries: readonly string[];
+  readonly fileGrants: readonly {
+    readonly audience: CompiledAudience;
+    readonly sourceRoot: string;
+  }[];
   readonly errors: readonly string[];
   readonly implicitDirectoryBoundary?: string;
 }
@@ -27,6 +36,7 @@ export function effectiveVisibility(
   program?: ts.Program,
   inferredBoundaries: InferredBoundaries = {},
   implicitDirectoryBoundary = true,
+  audiences: CompiledAudiences = new Map(),
 ): EffectiveVisibility {
   const direct = surfaceVisibilityValues(surface);
   const defaults = fileDefaultValues(exporter);
@@ -44,6 +54,10 @@ export function effectiveVisibility(
         : "implicit directory default";
   const boundaries: string[] = [];
   const errors: string[] = [];
+  const fileGrants = new Map<
+    string,
+    { audience: CompiledAudience; sourceRoot: string }
+  >();
 
   if (origin === "implicit directory default") {
     return {
@@ -51,6 +65,7 @@ export function effectiveVisibility(
       origin,
       boundaries: [path.dirname(exporter.fileName)],
       errors,
+      fileGrants: [],
     };
   }
 
@@ -61,10 +76,17 @@ export function effectiveVisibility(
     }
     if (value.startsWith("#")) {
       const name = value.slice(1);
-      const config = inferredBoundaries[name];
+      const audience = audiences.get(name);
+      if (audience) {
+        fileGrants.set(name, { audience, sourceRoot });
+        continue;
+      }
+      const config = Object.hasOwn(inferredBoundaries, name)
+        ? inferredBoundaries[name]
+        : undefined;
       if (!config) {
         errors.push(
-          `Unknown inferred boundary '${value}'. Configure it in inferredBoundaries.`,
+          `Unknown visibility reference '${value}'. Configure it in inferredBoundaries or audiences.`,
         );
         continue;
       }
@@ -99,6 +121,7 @@ export function effectiveVisibility(
     origin,
     boundaries: [...new Set(boundaries)],
     errors,
+    fileGrants: [...fileGrants.values()],
     ...(implicitDirectoryBoundary
       ? { implicitDirectoryBoundary: directory }
       : {}),
@@ -111,9 +134,12 @@ export function isVisibleTo(
 ): boolean {
   return (
     visibility.errors.length === 0 &&
-    visibility.boundaries.some((boundary) =>
+    (visibility.boundaries.some((boundary) =>
       isInside(boundary, importerFileName),
-    )
+    ) ||
+      visibility.fileGrants.some(({ audience, sourceRoot }) =>
+        matchesAudience(audience, sourceRoot, importerFileName),
+      ))
   );
 }
 
@@ -124,9 +150,13 @@ export function describeVisibility(
   const boundary =
     visibility.boundaries
       .map((item) => relativePath(sourceRoot, item))
-      .join(", ") || "invalid boundary";
+      .join(", ") ||
+    (visibility.fileGrants.length ? "none" : "invalid boundary");
+  const files = visibility.fileGrants.length
+    ? `; file audiences: ${visibility.fileGrants.map(({ audience }) => `#${audience.name} [${audience.files.join(", ")}]`).join("; ")}`
+    : "";
   const implicit = visibility.implicitDirectoryBoundary
     ? `; implicit directory boundary: ${relativePath(sourceRoot, visibility.implicitDirectoryBoundary)}`
     : "";
-  return `${visibility.values.join(" | ")} from ${visibility.origin}; boundary: ${boundary}${implicit}`;
+  return `${visibility.values.join(" | ")} from ${visibility.origin}; boundary: ${boundary}${files}${implicit}`;
 }

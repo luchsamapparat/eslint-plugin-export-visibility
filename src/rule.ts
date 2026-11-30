@@ -3,6 +3,11 @@ import ts from "typescript";
 import { ESLintUtils } from "@typescript-eslint/utils";
 import { leadingFileAnnotations } from "./annotations.js";
 import {
+  compileAudiences,
+  type Audiences,
+  type CompiledAudiences,
+} from "./audience.js";
+import {
   enumerateExportSurfaces,
   findExportSurface,
   type ExportSurface,
@@ -25,6 +30,7 @@ type Options = [
     sourceRootDirectory?: string;
     implicitDirectoryBoundary?: boolean;
     inferredBoundaries?: InferredBoundaries;
+    audiences?: Audiences;
   }?,
 ];
 type MessageIds = "violation";
@@ -47,6 +53,21 @@ export const enforceRule = createRule<Options, MessageIds>({
         properties: {
           sourceRootDirectory: { type: "string", minLength: 1 },
           implicitDirectoryBoundary: { type: "boolean" },
+          audiences: {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              additionalProperties: false,
+              required: ["files"],
+              properties: {
+                files: {
+                  type: "array",
+                  minItems: 1,
+                  items: { type: "string", minLength: 1 },
+                },
+              },
+            },
+          },
           inferredBoundaries: {
             type: "object",
             additionalProperties: {
@@ -129,6 +150,10 @@ export const enforceRule = createRule<Options, MessageIds>({
       const error = validateInferredBoundaryConfig(name, config);
       if (error) throw new Error(error);
     }
+    const audiences = compileAudiences(
+      options?.audiences,
+      options?.inferredBoundaries,
+    );
     const services = ESLintUtils.getParserServices(context);
     const program = services.program;
     const sourceFile = services.esTreeNodeToTSNodeMap.get(
@@ -159,6 +184,7 @@ export const enforceRule = createRule<Options, MessageIds>({
           program,
           options?.inferredBoundaries ?? {},
           options?.implicitDirectoryBoundary ?? true,
+          audiences,
           report,
         );
         validateDependencies(
@@ -167,6 +193,7 @@ export const enforceRule = createRule<Options, MessageIds>({
           program,
           options?.inferredBoundaries ?? {},
           options?.implicitDirectoryBoundary ?? true,
+          audiences,
           report,
         );
       },
@@ -180,6 +207,7 @@ function validateOwnFile(
   program: ts.Program,
   inferredBoundaries: InferredBoundaries,
   implicitDirectoryBoundary: boolean,
+  audiences: CompiledAudiences,
   report: Reporter,
 ): void {
   const leadingDefaults = leadingFileAnnotations(sourceFile).filter(
@@ -260,6 +288,7 @@ function validateOwnFile(
       program,
       inferredBoundaries,
       implicitDirectoryBoundary,
+      audiences,
     );
     for (const error of visibility.errors)
       report(
@@ -275,6 +304,7 @@ function validateDependencies(
   program: ts.Program,
   inferredBoundaries: InferredBoundaries,
   implicitDirectoryBoundary: boolean,
+  audiences: CompiledAudiences,
   report: Reporter,
 ): void {
   for (const statement of sourceFile.statements) {
@@ -292,6 +322,7 @@ function validateDependencies(
         program,
         inferredBoundaries,
         implicitDirectoryBoundary,
+        audiences,
         report,
       );
     } else if (
@@ -313,6 +344,7 @@ function validateDependencies(
         program,
         inferredBoundaries,
         implicitDirectoryBoundary,
+        audiences,
         report,
       );
     }
@@ -335,6 +367,7 @@ function validateDependencies(
         program,
         inferredBoundaries,
         implicitDirectoryBoundary,
+        audiences,
         report,
       );
     }
@@ -373,6 +406,7 @@ function validateDependencies(
           program,
           inferredBoundaries,
           implicitDirectoryBoundary,
+          audiences,
           report,
         );
       } else if (
@@ -423,6 +457,7 @@ function checkModuleAccess(
   program: ts.Program,
   inferredBoundaries: InferredBoundaries,
   implicitDirectoryBoundary: boolean,
+  audiences: CompiledAudiences,
   report: Reporter,
 ): void {
   const exporter = resolveModule(program, importer, specifier);
@@ -447,6 +482,7 @@ function checkModuleAccess(
       program,
       inferredBoundaries,
       implicitDirectoryBoundary,
+      audiences,
     );
     if (visibility.errors.length > 0) {
       report(
@@ -463,7 +499,7 @@ function checkModuleAccess(
     const importerPath = relativePath(sourceRoot, importer.fileName);
     const exporterPath = relativePath(sourceRoot, exporter.fileName);
     const correction = names
-      ? "Move the import inside an allowed boundary or choose an accessible export."
+      ? "Move the import to an allowed file or directory, or choose an accessible export."
       : "Use named imports containing only accessible exports.";
     report(
       node,

@@ -53,6 +53,18 @@ jobs:
               typescript_eslint: 8.68.0,
               eslint: 9.39.0,
             }
+          - {
+              node: 22.13.0,
+              typescript: 5.9.3,
+              typescript_eslint: 8.56.0,
+              eslint: 10.0.0,
+            }
+          - {
+              node: 24,
+              typescript: 5.9.3,
+              typescript_eslint: 8.69.0,
+              eslint: 10.16.0,
+            }
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

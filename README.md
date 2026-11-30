@@ -37,11 +37,15 @@ import { readRuntimeConfig } from "../../runtime-config";
 
 ## Installation
 
-You need Node 22 or later, ESLint 9, TypeScript 5, and typescript-eslint 8. Install the plugin and its linting tools as development dependencies:
+You need Node 22 or later, ESLint 9 or 10, TypeScript 5, and typescript-eslint 8. With ESLint 10, use Node 22.13 or later in the Node 22 series, or Node 24 or later, and typescript-eslint 8.56.0 or later (including `@typescript-eslint/utils`). Earlier typescript-eslint 8 versions remain supported with ESLint 9.
+
+Install the plugin and its linting tools as development dependencies:
 
 ```sh
-npm install --save-dev eslint@^9 typescript@^5 typescript-eslint@^8 eslint-plugin-export-visibility
+npm install --save-dev eslint@^10 typescript@^5 typescript-eslint@^8.56.0 eslint-plugin-export-visibility
 ```
+
+For ESLint 9, use `eslint@^9` instead. The same flat configuration works with both versions.
 
 The rule requires an existing ESLint configuration with TypeScript type information enabled. Ensure your project's `tsconfig.json` includes the files you want to lint.
 

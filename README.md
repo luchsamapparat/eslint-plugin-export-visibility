@@ -47,6 +47,8 @@ npm install --save-dev eslint@^10 typescript@^5 typescript-eslint@^8.56.0 eslint
 
 For ESLint 9, use `eslint@^9` instead. The same flat configuration works with both versions.
 
+npm 12 is supported alongside the npm versions bundled with supported Node releases. npm 12 requires Node 22.22.2 or later in the Node 22 series, Node 24.15.0 or later in the Node 24 series, or Node 26 or later. See the [npm 12 release notes](https://docs.npmjs.com/cli/using-npm/changelog/). CI explicitly tests npm 12 with both ESLint 9 and 10, including package creation.
+
 The rule requires an existing ESLint configuration with TypeScript type information enabled. Ensure your project's `tsconfig.json` includes the files you want to lint.
 
 Add the plugin and rule to your ESLint flat config:

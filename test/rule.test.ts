@@ -28,6 +28,8 @@ function eslint(
           // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- needed by the oldest supported declarations
           parser: tseslint.parser as never,
           parserOptions: {
+            // Repeated lint calls need full project information in CI too.
+            disallowAutomaticSingleRunInference: true,
             project: "./tsconfig.json",
             tsconfigRootDir: project,
           },

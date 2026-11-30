@@ -30,7 +30,7 @@ jobs:
       matrix:
         include:
           - {
-              node: 20,
+              node: 22,
               typescript: 5.0.4,
               typescript_eslint: 8.0.0,
               eslint: 9.0.0,

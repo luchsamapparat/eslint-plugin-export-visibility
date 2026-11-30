@@ -37,7 +37,7 @@ import { readRuntimeConfig } from "../../runtime-config";
 
 ## Installation
 
-You need Node 20 or later, ESLint 9, TypeScript 5, and typescript-eslint 8. Install the plugin and its linting tools as development dependencies:
+You need Node 22 or later, ESLint 9, TypeScript 5, and typescript-eslint 8. Install the plugin and its linting tools as development dependencies:
 
 ```sh
 npm install --save-dev eslint@^9 typescript@^5 typescript-eslint@^8 eslint-plugin-export-visibility

@@ -1,6 +1,6 @@
 {
   "name": "eslint-plugin-export-visibility",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "ESLint rule for per-export TypeScript visibility boundaries",
   "type": "module",
   "license": "MIT",

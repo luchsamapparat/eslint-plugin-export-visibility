@@ -396,11 +396,26 @@ Enable the optional scope audit to compare explicit visibility grants with the f
 "export-visibility/enforce": ["error", { checkVisibilityScope: true }]
 ```
 
-For example, if only consumers under `app/foo/bar` need an `@visibility app` grant, the rule reports that `app/foo/bar` would be narrow enough. This applies to both explicit paths and inferred directory boundaries. A grant is also reported if no observed consumer needs it, including when another tag or the implicit directory boundary already grants access. Named file audiences such as `#views` are only reported when no consumer needs the grant, not when just part of the audience uses it. The audit never reports `@visibility *` or `@defaultVisibility` tags.
+For example, suppose the reporting helper grants access to all of `common`:
 
-Consumers are direct dependencies in the same source root and TypeScript program, even if those files aren't part of the current ESLint run. A named re-export counts as a use of the original export; its consumers are checked against the re-export separately. Whole-module imports count as potential uses of every export from that module. Use consistent visibility options across the source root: the audit evaluates grants with the exporting file's options.
+```ts
+// src/feature/reporting/internal.ts
+/** @visibility common */
+export function countReportRows(rows: readonly unknown[]) {
+  return rows.length;
+}
+```
 
-Diagnostics evaluate each tag independently and don't autofix. Review changes one at a time: removing multiple overlapping grants can revoke observed access, and removing the last explicit tag can activate a file default. Use a TypeScript project that includes all relevant consumers, and run ESLint without `--cache` for a fresh audit: consumer edits can change the result for an unchanged exporter.
+```ts
+// src/common/ui/form/config.ts
+import { countReportRows } from "../../../feature/reporting/internal";
+```
+
+If this is the only consumer that needs the grant, the audit reports that `@visibility common/ui/form` is wide enough.
+
+The audit checks both explicit paths and inferred directory boundaries. A grant is also reported if no observed consumer needs it, including when another tag or the implicit directory boundary already grants access. Named file audiences such as `#views` are only reported when no consumer needs the grant. The audit never reports `@visibility *` or `@defaultVisibility` tags.
+
+A named re-export counts as a use of the original export; its consumers are checked against the re-export separately. Whole-module imports count as potential uses of every export from that module.
 
 #### Source root
 

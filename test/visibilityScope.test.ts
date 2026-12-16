@@ -6,6 +6,10 @@ import { after, before, describe, it } from "node:test";
 import { ESLint } from "eslint";
 import tseslint from "typescript-eslint";
 import plugin from "../src/index.js";
+import {
+  getResolutionStats,
+  resetResolutionStats,
+} from "../src/moduleResolver.js";
 
 let project: string;
 
@@ -97,6 +101,8 @@ void describe("checkVisibilityScope", () => {
       ].join("\n"),
       "src/app/foo/bar/audienceUse.ts":
         "import { implicit, overlap, usedAudience, inferred } from '../../audited';",
+      "src/app/inferredUnused.ts":
+        "/** @visibility #application */ export const unusedInferred = 0;",
       "src/app/foo/bar/other.ts": "export {};",
       "src/shared/mixed.ts":
         "/**\n * @visibility *\n * @visibility app\n */ export const mixed = 0;",
@@ -191,5 +197,82 @@ void describe("checkVisibilityScope", () => {
     const mixed = await lint("src/shared/mixed.ts", options);
     assert.equal(mixed.length, 1);
     assert.match(mixed[0]!.message, /@visibility app on 'mixed'.*redundant/);
+  });
+
+  void it("reports only unused inferred grants without suggesting narrower paths", async () => {
+    const options = {
+      implicitDirectoryBoundary: false,
+      inferredBoundaries: { application: { directoryPattern: "app" } },
+      audiences: { views: { files: ["app/foo/bar/*.ts"] } },
+    };
+    const file = "src/app/audited.ts";
+    assert.deepStrictEqual(
+      await lint(file, { ...options, checkVisibilityScope: {} }),
+      await lint(file, { ...options, checkVisibilityScope: true }),
+    );
+    const checkVisibilityScope = {
+      inferredBoundaries: "unused",
+      paths: false,
+      audiences: false,
+    };
+    assert.deepStrictEqual(
+      await lint(file, { ...options, checkVisibilityScope }),
+      [],
+    );
+    const messages = await lint("src/app/inferredUnused.ts", {
+      ...options,
+      checkVisibilityScope,
+    });
+    assert.equal(messages.length, 1);
+    assert.match(
+      messages[0]!.message,
+      /#application on 'unusedInferred'.*redundant/,
+    );
+  });
+
+  void it("still counts exempt grants for redundancy and import enforcement", async () => {
+    const options = {
+      implicitDirectoryBoundary: false,
+      inferredBoundaries: { application: { directoryPattern: "app" } },
+      audiences: { views: { files: ["app/foo/bar/*.ts"] } },
+      checkVisibilityScope: {
+        paths: "unused",
+        inferredBoundaries: false,
+        audiences: false,
+      },
+    };
+    const messages = await lint("src/app/audited.ts", options);
+    assert.equal(messages.length, 1);
+    assert.match(messages[0]!.message, /app on 'overlap'.*redundant/);
+    assert.deepStrictEqual(
+      await lint("src/app/foo/bar/audienceUse.ts", options),
+      [],
+    );
+  });
+
+  void it("does not index imports when all grants in the exporter are exempt", async () => {
+    resetResolutionStats();
+    assert.deepStrictEqual(
+      await lint("src/app/inferredUnused.ts", {
+        inferredBoundaries: { application: { directoryPattern: "app" } },
+        checkVisibilityScope: { inferredBoundaries: false },
+      }),
+      [],
+    );
+    assert.equal(getResolutionStats().requests, 0);
+  });
+
+  void it("rejects unsupported scope modes and unknown scope options", async () => {
+    for (const checkVisibilityScope of [
+      { audiences: "unused" },
+      { paths: "all" },
+      { inferredBoundaries: null },
+      { unknown: true },
+    ]) {
+      await assert.rejects(
+        lint("src/app/audited.ts", { checkVisibilityScope }),
+        /export-visibility\/enforce/,
+      );
+    }
   });
 });

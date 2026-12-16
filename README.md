@@ -390,32 +390,25 @@ An export directly under the source root is visible throughout that root when th
 
 #### Check for overly broad visibility
 
-Enable the optional scope audit to compare explicit visibility grants with the files that import or re-export the corresponding export:
+`checkVisibilityScope` reports explicit `@visibility` grants that are broader than observed usage or that no consumer needs. It is off by default (`false`). It ignores `@visibility *` and `@defaultVisibility`.
 
 ```js
 "export-visibility/enforce": ["error", { checkVisibilityScope: true }]
 ```
 
-For example, suppose the reporting helper grants access to all of `common`:
+For example, if an export grants `@visibility common` but only consumers under `common/ui/form` need that grant, the audit suggests narrowing it to `common/ui/form`. If another tag or the implicit directory boundary already covers those consumers, it reports the grant as redundant instead.
 
-```ts
-// src/feature/reporting/internal.ts
-/** @visibility common */
-export function countReportRows(rows: readonly unknown[]) {
-  return rows.length;
-}
-```
+Use an object to configure checks by grant type:
 
-```ts
-// src/common/ui/form/config.ts
-import { countReportRows } from "../../../feature/reporting/internal";
-```
+| Option               | Applies to                                    | `true` reports                                     | `"unused"` reports              |
+| -------------------- | --------------------------------------------- | -------------------------------------------------- | ------------------------------- |
+| `paths`              | Explicit directory grants, such as `common`   | Overly broad, unused, or redundant grants          | Unused or redundant grants only |
+| `inferredBoundaries` | Inferred directory grants, such as `#feature` | Overly broad, unused, or redundant grants          | Unused or redundant grants only |
+| `audiences`          | Named file audiences, such as `#views`        | Unused or redundant grants; partial use is allowed | Not supported                   |
 
-If this is the only consumer that needs the grant, the audit reports that `@visibility common/ui/form` is wide enough.
+Set any field to `false` to skip that type. Skipped grants still count when checking whether other grants are redundant. Omitted fields default to `true`, so `{}` is equivalent to `true`.
 
-The audit checks both explicit paths and inferred directory boundaries. A grant is also reported if no observed consumer needs it, including when another tag or the implicit directory boundary already grants access. Named file audiences such as `#views` are only reported when no consumer needs the grant. The audit never reports `@visibility *` or `@defaultVisibility` tags.
-
-A named re-export counts as a use of the original export; its consumers are checked against the re-export separately. Whole-module imports count as potential uses of every export from that module.
+The audit counts imports and named re-exports in the same TypeScript program and source root, even in files ESLint isn't linting. Whole-module imports count as potential uses of every export. Run without ESLint's `--cache` for a fresh audit: consumer edits can change findings on an unchanged exporter.
 
 #### Source root
 
@@ -648,7 +641,7 @@ Configure the rule as `"export-visibility/enforce": ["error", { /* options */ }]
 | --------------------------- | --------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `sourceRootDirectory`       | `string`                                                        | `"src"` | Nearest ancestor directory with this exact basename defines the source root. Rejects empty or whitespace-only names, `.`, `..`, and path separators.                                                               |
 | `implicitDirectoryBoundary` | `boolean`                                                       | `true`  | Add the exporting directory and descendants to the selected audience. With `false`, annotations replace this implicit visibility boundary; exports without annotations or a file default remain directory-private. |
-| `checkVisibilityScope`      | `boolean`                                                       | `false` | Report explicit non-`*` grants that are broader than observed usage or aren't needed by any observed consumer.                                                                                                     |
+| `checkVisibilityScope`      | `boolean` or object                                             | `false` | [Audit explicit visibility grants](#check-for-overly-broad-visibility), optionally selecting which grants and diagnostics to report.                                                                               |
 | `inferredBoundaries`        | Object mapping names to definitions below                       | `{}`    | Define names usable as `#name`; no built-in names.                                                                                                                                                                 |
 | `audiences`                 | Object mapping audience names to `{ files: readonly string[] }` | `{}`    | Define file audiences usable as `#name`. Patterns select importing files relative to the shared source root.                                                                                                       |
 

@@ -25,18 +25,27 @@ import {
   effectiveVisibility,
   isVisibleTo,
 } from "./visibility.js";
-import { checkVisibilityScope } from "./visibilityScope.js";
+import {
+  checkVisibilityScope,
+  type VisibilityScopeOptions,
+} from "./visibilityScope.js";
 
 type Options = [
   {
     sourceRootDirectory?: string;
     implicitDirectoryBoundary?: boolean;
-    checkVisibilityScope?: boolean;
+    checkVisibilityScope?: boolean | VisibilityScopeOptions;
     inferredBoundaries?: InferredBoundaries;
     audiences?: Audiences;
   }?,
 ];
 type MessageIds = "violation" | "visibilityScope";
+const directoryScopeModeSchema = {
+  anyOf: [
+    { type: "boolean" as const },
+    { type: "string" as const, enum: ["unused"] },
+  ],
+};
 const createRule = ESLintUtils.RuleCreator(
   (name) =>
     `https://www.npmjs.com/package/eslint-plugin-export-visibility#export-visibility${name}`,
@@ -56,7 +65,20 @@ export const enforceRule = createRule<Options, MessageIds>({
         properties: {
           sourceRootDirectory: { type: "string", minLength: 1 },
           implicitDirectoryBoundary: { type: "boolean" },
-          checkVisibilityScope: { type: "boolean" },
+          checkVisibilityScope: {
+            anyOf: [
+              { type: "boolean" },
+              {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  paths: directoryScopeModeSchema,
+                  inferredBoundaries: directoryScopeModeSchema,
+                  audiences: { type: "boolean" },
+                },
+              },
+            ],
+          },
           audiences: {
             type: "object",
             additionalProperties: {
@@ -169,6 +191,15 @@ export const enforceRule = createRule<Options, MessageIds>({
       sourceRootDirectory,
     );
     if (!sourceRoot || !program) return {};
+    const scopeOptions =
+      options?.checkVisibilityScope === true
+        ? {}
+        : options?.checkVisibilityScope;
+    const scopeModes = scopeOptions && {
+      paths: scopeOptions.paths ?? true,
+      inferredBoundaries: scopeOptions.inferredBoundaries ?? true,
+      audiences: scopeOptions.audiences ?? true,
+    };
 
     const report = (node: ts.Node, message: string): void => {
       const mapped =
@@ -205,7 +236,7 @@ export const enforceRule = createRule<Options, MessageIds>({
           audiences,
           report,
         );
-        if (options?.checkVisibilityScope) {
+        if (scopeModes && Object.values(scopeModes).some(Boolean)) {
           checkVisibilityScope(
             surfaces,
             sourceFile,
@@ -214,6 +245,7 @@ export const enforceRule = createRule<Options, MessageIds>({
             inferredBoundaries,
             implicitDirectoryBoundary,
             audiences,
+            scopeModes,
             (annotation, message) =>
               context.report({
                 loc: {

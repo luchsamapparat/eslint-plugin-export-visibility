@@ -11,6 +11,17 @@ import type { InferredBoundaries } from "./inferredBoundary.js";
 import { isInside, relativePath } from "./paths.js";
 import { resolveVisibilityGrant } from "./visibility.js";
 
+type VisibilityScopeMode = boolean | "unused";
+
+export interface VisibilityScopeOptions {
+  /** Audit explicit directory grants. Defaults to true. */
+  paths?: VisibilityScopeMode;
+  /** Audit inferred directory grants. Defaults to true. */
+  inferredBoundaries?: VisibilityScopeMode;
+  /** Audit unused or redundant named file audiences. Defaults to true. */
+  audiences?: boolean;
+}
+
 export function checkVisibilityScope(
   surfaces: readonly ExportSurface[],
   exporter: ts.SourceFile,
@@ -19,6 +30,7 @@ export function checkVisibilityScope(
   inferredBoundaries: InferredBoundaries,
   implicitDirectoryBoundary: boolean,
   audiences: CompiledAudiences,
+  options: Required<VisibilityScopeOptions>,
   report: (annotation: Annotation, message: string) => void,
 ): void {
   const groups = new Map<
@@ -56,6 +68,13 @@ export function checkVisibilityScope(
     );
     if (grants.some((grant) => "error" in grant)) continue;
 
+    const modes = annotations.map(({ value }, index) => {
+      if (value === "*") return false;
+      if ("audience" in grants[index]!) return options.audiences;
+      return value.startsWith("#") ? options.inferredBoundaries : options.paths;
+    });
+    if (!modes.some(Boolean)) continue;
+
     const consumers = getModuleConsumers(program, sourceRoot, exporter);
     const files = new Set(consumers?.wholeModule);
     for (const name of names) {
@@ -70,6 +89,7 @@ export function checkVisibilityScope(
       const matching = grants.findIndex((grant) => matchesGrant(grant, file));
       if (
         matching === -1 ||
+        !modes[matching] ||
         grants.some(
           (grant, index) => index > matching && matchesGrant(grant, file),
         )
@@ -83,7 +103,8 @@ export function checkVisibilityScope(
 
     const exports = [...names].map((name) => `'${name}'`).join(", ");
     for (const [index, annotation] of annotations.entries()) {
-      if (annotation.value === "*") continue;
+      const mode = modes[index];
+      if (!mode) continue;
       const target = `@visibility ${annotation.value} on ${exports}`;
       const directory = requiredDirectories.get(index);
       const grant = grants[index]!;
@@ -92,7 +113,11 @@ export function checkVisibilityScope(
           annotation,
           `${target} is unused or redundant; no observed consumer needs this grant.`,
         );
-      } else if ("boundary" in grant && !isInside(directory, grant.boundary)) {
+      } else if (
+        mode === true &&
+        "boundary" in grant &&
+        !isInside(directory, grant.boundary)
+      ) {
         report(
           annotation,
           `${target} is broader than observed usage; '${relativePath(sourceRoot, directory)}' covers the consumers that need this grant.`,

@@ -66,10 +66,11 @@ export function leadingFileAnnotations(
   return annotations;
 }
 
+export const visibilityAnnotations = (node: ts.Node): readonly Annotation[] =>
+  annotationsOnNode(node).filter((item) => item.name === "visibility");
+
 export const visibilityValues = (node: ts.Node): readonly string[] =>
-  annotationsOnNode(node)
-    .filter((item) => item.name === "visibility")
-    .map((item) => item.value);
+  visibilityAnnotations(node).map((item) => item.value);
 export const fileDefaultValues = (
   sourceFile: ts.SourceFile,
 ): readonly string[] =>

@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { visibilityValues } from "./annotations.js";
+import { visibilityAnnotations, type Annotation } from "./annotations.js";
 
 export interface ExportSurface {
   readonly name: string;
@@ -145,10 +145,16 @@ function statementName(statement: ts.Statement): string | undefined {
 export function surfaceVisibilityValues(
   surface: ExportSurface,
 ): readonly string[] {
-  const direct = visibilityValues(surface.node);
+  return surfaceVisibilityAnnotations(surface).map((item) => item.value);
+}
+
+export function surfaceVisibilityAnnotations(
+  surface: ExportSurface,
+): readonly Annotation[] {
+  const direct = visibilityAnnotations(surface.node);
   return direct.length > 0
     ? direct
     : surface.declaration && surface.declaration !== surface.node
-      ? visibilityValues(surface.declaration)
+      ? visibilityAnnotations(surface.declaration)
       : [];
 }

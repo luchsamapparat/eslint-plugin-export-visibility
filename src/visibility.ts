@@ -70,49 +70,17 @@ export function effectiveVisibility(
   }
 
   for (const value of values) {
-    if (value === "*") {
-      boundaries.push(sourceRoot);
-      continue;
-    }
-    if (value.startsWith("#")) {
-      const name = value.slice(1);
-      const audience = audiences.get(name);
-      if (audience) {
-        fileGrants.set(name, { audience, sourceRoot });
-        continue;
-      }
-      const config = Object.hasOwn(inferredBoundaries, name)
-        ? inferredBoundaries[name]
-        : undefined;
-      if (!config) {
-        errors.push(
-          `Unknown visibility reference '${value}'. Configure it in inferredBoundaries or audiences.`,
-        );
-        continue;
-      }
-      const configError = validateInferredBoundaryConfig(name, config);
-      if (configError) {
-        errors.push(configError);
-        continue;
-      }
-      const root = inferBoundaryRoot(
-        exporter.fileName,
-        sourceRoot,
-        name,
-        config,
-        program,
-      );
-      if (root) boundaries.push(root);
-      else
-        errors.push(
-          `Cannot infer boundary '${value}' for '${relativePath(sourceRoot, exporter.fileName)}'. Ensure the file is inside a qualifying directory beneath the configured ancestorDirectory (or source root).`,
-        );
-      continue;
-    }
-    const result = resolveDirectoryValue(sourceRoot, value);
-    if (result.valid && result.absolutePath)
-      boundaries.push(result.absolutePath);
-    else errors.push(result.message ?? `Invalid visibility '${value}'.`);
+    const grant = resolveVisibilityGrant(
+      value,
+      exporter,
+      sourceRoot,
+      program,
+      inferredBoundaries,
+      audiences,
+    );
+    if ("error" in grant) errors.push(grant.error);
+    else if ("boundary" in grant) boundaries.push(grant.boundary);
+    else fileGrants.set(value.slice(1), grant);
   }
   const directory = path.resolve(path.dirname(exporter.fileName));
   if (implicitDirectoryBoundary) boundaries.push(directory);
@@ -126,6 +94,52 @@ export function effectiveVisibility(
       ? { implicitDirectoryBoundary: directory }
       : {}),
   };
+}
+
+type VisibilityGrant =
+  | { readonly boundary: string }
+  | { readonly audience: CompiledAudience; readonly sourceRoot: string };
+
+export function resolveVisibilityGrant(
+  value: string,
+  exporter: ts.SourceFile,
+  sourceRoot: string,
+  program: ts.Program | undefined,
+  inferredBoundaries: InferredBoundaries,
+  audiences: CompiledAudiences,
+): VisibilityGrant | { readonly error: string } {
+  if (value === "*") return { boundary: sourceRoot };
+  if (value.startsWith("#")) {
+    const name = value.slice(1);
+    const audience = audiences.get(name);
+    if (audience) return { audience, sourceRoot };
+    const config = Object.hasOwn(inferredBoundaries, name)
+      ? inferredBoundaries[name]
+      : undefined;
+    if (!config) {
+      return {
+        error: `Unknown visibility reference '${value}'. Configure it in inferredBoundaries or audiences.`,
+      };
+    }
+    const configError = validateInferredBoundaryConfig(name, config);
+    if (configError) return { error: configError };
+    const root = inferBoundaryRoot(
+      exporter.fileName,
+      sourceRoot,
+      name,
+      config,
+      program,
+    );
+    return root
+      ? { boundary: root }
+      : {
+          error: `Cannot infer boundary '${value}' for '${relativePath(sourceRoot, exporter.fileName)}'. Ensure the file is inside a qualifying directory beneath the configured ancestorDirectory (or source root).`,
+        };
+  }
+  const result = resolveDirectoryValue(sourceRoot, value);
+  return result.valid && result.absolutePath
+    ? { boundary: result.absolutePath }
+    : { error: result.message ?? `Invalid visibility '${value}'.` };
 }
 
 export function isVisibleTo(

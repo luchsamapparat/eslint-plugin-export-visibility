@@ -2,6 +2,7 @@ import path from "node:path";
 import ts from "typescript";
 import { ESLintUtils } from "@typescript-eslint/utils";
 import { leadingFileAnnotations } from "./annotations.js";
+import { visitDependencies } from "./dependencies.js";
 import {
   compileAudiences,
   type Audiences,
@@ -24,16 +25,18 @@ import {
   effectiveVisibility,
   isVisibleTo,
 } from "./visibility.js";
+import { checkVisibilityScope } from "./visibilityScope.js";
 
 type Options = [
   {
     sourceRootDirectory?: string;
     implicitDirectoryBoundary?: boolean;
+    checkVisibilityScope?: boolean;
     inferredBoundaries?: InferredBoundaries;
     audiences?: Audiences;
   }?,
 ];
-type MessageIds = "violation";
+type MessageIds = "violation" | "visibilityScope";
 const createRule = ESLintUtils.RuleCreator(
   (name) =>
     `https://www.npmjs.com/package/eslint-plugin-export-visibility#export-visibility${name}`,
@@ -53,6 +56,7 @@ export const enforceRule = createRule<Options, MessageIds>({
         properties: {
           sourceRootDirectory: { type: "string", minLength: 1 },
           implicitDirectoryBoundary: { type: "boolean" },
+          checkVisibilityScope: { type: "boolean" },
           audiences: {
             type: "object",
             additionalProperties: {
@@ -129,7 +133,7 @@ export const enforceRule = createRule<Options, MessageIds>({
         },
       },
     ],
-    messages: { violation: "{{message}}" },
+    messages: { violation: "{{message}}", visibilityScope: "{{message}}" },
   },
   defaultOptions: [{}],
   create(context, [options]) {
@@ -178,12 +182,17 @@ export const enforceRule = createRule<Options, MessageIds>({
 
     return {
       "Program:exit"() {
+        const surfaces = enumerateExportSurfaces(sourceFile);
+        const inferredBoundaries = options?.inferredBoundaries ?? {};
+        const implicitDirectoryBoundary =
+          options?.implicitDirectoryBoundary ?? true;
         validateOwnFile(
           sourceFile,
           sourceRoot,
+          surfaces,
           program,
-          options?.inferredBoundaries ?? {},
-          options?.implicitDirectoryBoundary ?? true,
+          inferredBoundaries,
+          implicitDirectoryBoundary,
           audiences,
           report,
         );
@@ -191,11 +200,31 @@ export const enforceRule = createRule<Options, MessageIds>({
           sourceFile,
           sourceRoot,
           program,
-          options?.inferredBoundaries ?? {},
-          options?.implicitDirectoryBoundary ?? true,
+          inferredBoundaries,
+          implicitDirectoryBoundary,
           audiences,
           report,
         );
+        if (options?.checkVisibilityScope) {
+          checkVisibilityScope(
+            surfaces,
+            sourceFile,
+            sourceRoot,
+            program,
+            inferredBoundaries,
+            implicitDirectoryBoundary,
+            audiences,
+            (annotation, message) =>
+              context.report({
+                loc: {
+                  start: context.sourceCode.getLocFromIndex(annotation.pos),
+                  end: context.sourceCode.getLocFromIndex(annotation.end),
+                },
+                messageId: "visibilityScope",
+                data: { message },
+              }),
+          );
+        }
       },
     };
   },
@@ -204,6 +233,7 @@ export const enforceRule = createRule<Options, MessageIds>({
 function validateOwnFile(
   sourceFile: ts.SourceFile,
   sourceRoot: string,
+  surfaces: readonly ExportSurface[],
   program: ts.Program,
   inferredBoundaries: InferredBoundaries,
   implicitDirectoryBoundary: boolean,
@@ -280,7 +310,7 @@ function validateOwnFile(
     ts.forEachChild(node, inspectAnnotations);
   };
   ts.forEachChild(sourceFile, inspectAnnotations);
-  for (const surface of enumerateExportSurfaces(sourceFile)) {
+  for (const surface of surfaces) {
     const visibility = effectiveVisibility(
       surface,
       sourceFile,
@@ -307,61 +337,12 @@ function validateDependencies(
   audiences: CompiledAudiences,
   report: Reporter,
 ): void {
-  for (const statement of sourceFile.statements) {
-    if (
-      ts.isImportDeclaration(statement) &&
-      ts.isStringLiteralLike(statement.moduleSpecifier)
-    ) {
-      const names = importedNames(statement.importClause);
-      checkModuleAccess(
-        statement,
-        statement.moduleSpecifier.text,
-        names,
-        sourceFile,
-        sourceRoot,
-        program,
-        inferredBoundaries,
-        implicitDirectoryBoundary,
-        audiences,
-        report,
-      );
-    } else if (
-      ts.isExportDeclaration(statement) &&
-      statement.moduleSpecifier &&
-      ts.isStringLiteralLike(statement.moduleSpecifier) &&
-      statement.exportClause &&
-      ts.isNamedExports(statement.exportClause)
-    ) {
-      const names = statement.exportClause.elements.map(
-        (element) => element.propertyName?.text ?? element.name.text,
-      );
-      checkModuleAccess(
-        statement,
-        statement.moduleSpecifier.text,
-        names,
-        sourceFile,
-        sourceRoot,
-        program,
-        inferredBoundaries,
-        implicitDirectoryBoundary,
-        audiences,
-        report,
-      );
-    }
-  }
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isImportTypeNode(node) &&
-      ts.isLiteralTypeNode(node.argument) &&
-      ts.isStringLiteralLike(node.argument.literal)
-    ) {
-      let qualifier = node.qualifier;
-      while (qualifier && ts.isQualifiedName(qualifier))
-        qualifier = qualifier.left;
+  visitDependencies(sourceFile, program, (node, specifier, names, opaque) => {
+    if (!opaque) {
       checkModuleAccess(
         node,
-        node.argument.literal.text,
-        qualifier ? [qualifier.text] : undefined,
+        specifier,
+        names,
         sourceFile,
         sourceRoot,
         program,
@@ -370,82 +351,22 @@ function validateDependencies(
         audiences,
         report,
       );
+      return;
     }
+    const target = resolveModule(program, sourceFile, specifier);
     if (
-      ts.isImportEqualsDeclaration(node) &&
-      ts.isExternalModuleReference(node.moduleReference) &&
-      node.moduleReference.expression &&
-      ts.isStringLiteralLike(node.moduleReference.expression)
+      target &&
+      inferSourceRoot(target.fileName, program, path.basename(sourceRoot)) ===
+        sourceRoot
     ) {
-      const specifier = node.moduleReference.expression.text;
-      const target = resolveModule(program, sourceFile, specifier);
-      if (
-        target &&
-        inferSourceRoot(target.fileName, program, path.basename(sourceRoot)) ===
-          sourceRoot
-      )
-        report(
-          node,
-          `Internal import = require('${specifier}') is prohibited. Use an import declaration with explicit export names.`,
-        );
+      report(
+        node,
+        opaque === "importEquals"
+          ? `Internal import = require('${specifier}') is prohibited. Use an import declaration with explicit export names.`
+          : `Opaque internal require('${specifier}') is prohibited. Use a typed import with explicit export names.`,
+      );
     }
-    const argument = ts.isCallExpression(node) ? node.arguments[0] : undefined;
-    if (
-      ts.isCallExpression(node) &&
-      argument &&
-      ts.isStringLiteralLike(argument)
-    ) {
-      const specifier = argument.text;
-      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-        checkModuleAccess(
-          node,
-          specifier,
-          undefined,
-          sourceFile,
-          sourceRoot,
-          program,
-          inferredBoundaries,
-          implicitDirectoryBoundary,
-          audiences,
-          report,
-        );
-      } else if (
-        ts.isIdentifier(node.expression) &&
-        node.expression.text === "require" &&
-        isModuleRequire(node.expression, program)
-      ) {
-        const target = resolveModule(program, sourceFile, specifier);
-        if (
-          target &&
-          inferSourceRoot(
-            target.fileName,
-            program,
-            path.basename(sourceRoot),
-          ) === sourceRoot
-        )
-          report(
-            node,
-            `Opaque internal require('${specifier}') is prohibited. Use a typed import with explicit export names.`,
-          );
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  ts.forEachChild(sourceFile, visit);
-}
-
-function isModuleRequire(
-  identifier: ts.Identifier,
-  program: ts.Program,
-): boolean {
-  const symbol = program.getTypeChecker().getSymbolAtLocation(identifier);
-  // An unresolved or ambient require may be the CommonJS loader. Concrete
-  // lexical declarations (parameters, functions, imports, variables) shadow it.
-  return !symbol?.declarations?.some(
-    (declaration) =>
-      !declaration.getSourceFile().isDeclarationFile &&
-      !(ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Ambient),
-  );
+  });
 }
 
 function checkModuleAccess(
@@ -506,20 +427,6 @@ function checkModuleAccess(
       `Inaccessible export${inaccessible.length === 1 ? "" : "s"} ${inaccessible.join(", ")} imported by '${importerPath}' from '${exporterPath}'. ${correction}`,
     );
   }
-}
-
-function importedNames(
-  clause: ts.ImportClause | undefined,
-): readonly string[] | undefined {
-  if (!clause) return undefined;
-  const result: string[] = [];
-  if (clause.name) result.push("default");
-  if (clause.namedBindings) {
-    if (ts.isNamespaceImport(clause.namedBindings)) return undefined;
-    for (const element of clause.namedBindings.elements)
-      result.push(element.propertyName?.text ?? element.name.text);
-  }
-  return result;
 }
 
 function isExportSurface(

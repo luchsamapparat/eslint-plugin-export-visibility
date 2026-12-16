@@ -388,6 +388,20 @@ Without annotations or a file default, exports remain directory-private with eit
 
 An export directly under the source root is visible throughout that root when this option is enabled, even with a restrictive annotation.
 
+#### Check for overly broad visibility
+
+Enable the optional scope audit to compare explicit visibility grants with the files that import or re-export the corresponding export:
+
+```js
+"export-visibility/enforce": ["error", { checkVisibilityScope: true }]
+```
+
+For example, if only consumers under `app/foo/bar` need an `@visibility app` grant, the rule reports that `app/foo/bar` would be narrow enough. This applies to both explicit paths and inferred directory boundaries. A grant is also reported if no observed consumer needs it, including when another tag or the implicit directory boundary already grants access. Named file audiences such as `#views` are only reported when no consumer needs the grant, not when just part of the audience uses it. The audit never reports `@visibility *` or `@defaultVisibility` tags.
+
+Consumers are direct dependencies in the same source root and TypeScript program, even if those files aren't part of the current ESLint run. A named re-export counts as a use of the original export; its consumers are checked against the re-export separately. Whole-module imports count as potential uses of every export from that module. Use consistent visibility options across the source root: the audit evaluates grants with the exporting file's options.
+
+Diagnostics evaluate each tag independently and don't autofix. Review changes one at a time: removing multiple overlapping grants can revoke observed access, and removing the last explicit tag can activate a file default. Use a TypeScript project that includes all relevant consumers, and run ESLint without `--cache` for a fresh audit: consumer edits can change the result for an unchanged exporter.
+
 #### Source root
 
 `sourceRootDirectory` defaults to `"src"`. Set it to a single case-sensitive directory basename to use another source-root convention:
@@ -619,6 +633,7 @@ Configure the rule as `"export-visibility/enforce": ["error", { /* options */ }]
 | --------------------------- | --------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `sourceRootDirectory`       | `string`                                                        | `"src"` | Nearest ancestor directory with this exact basename defines the source root. Rejects empty or whitespace-only names, `.`, `..`, and path separators.                                                               |
 | `implicitDirectoryBoundary` | `boolean`                                                       | `true`  | Add the exporting directory and descendants to the selected audience. With `false`, annotations replace this implicit visibility boundary; exports without annotations or a file default remain directory-private. |
+| `checkVisibilityScope`      | `boolean`                                                       | `false` | Report explicit non-`*` grants that are broader than observed usage or aren't needed by any observed consumer.                                                                                                     |
 | `inferredBoundaries`        | Object mapping names to definitions below                       | `{}`    | Define names usable as `#name`; no built-in names.                                                                                                                                                                 |
 | `audiences`                 | Object mapping audience names to `{ files: readonly string[] }` | `{}`    | Define file audiences usable as `#name`. Patterns select importing files relative to the shared source root.                                                                                                       |
 

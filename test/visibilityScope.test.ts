@@ -20,6 +20,8 @@ async function lint(file: string, options: Record<string, unknown> = {}) {
           // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- compatible with the oldest supported parser declarations
           parser: tseslint.parser as never,
           parserOptions: {
+            // Repeated lint calls must use the full project, including in CI.
+            disallowAutomaticSingleRunInference: true,
             project: "./tsconfig.json",
             tsconfigRootDir: project,
           },
